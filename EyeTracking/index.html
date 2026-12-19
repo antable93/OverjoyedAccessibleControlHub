@@ -4,102 +4,198 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none'">
-  <title>Overjoyed Eye Tracking</title>
+  <title>RealEye — Webcam EyeTracker Light</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Webcam eye tracking</h1>
-      <button id="show-help" type="button">Help and licenses</button>
+  <div class="app">
+    <header class="header">
+      <div class="header-content">
+        <div class="header-copy">
+          <h1><span class="brand">RealEye</span> — Webcam EyeTracker Light</h1>
+          <p>A webcam eye-tracker running on this device that provides on-screen gaze coordinates.
+            Works with any regular camera — laptop, USB, or virtual. Everything runs locally on your device.</p>
+          <div class="header-badges" aria-label="Key product highlights">
+            <span class="header-badge">Light version</span>
+            <span class="header-badge">Local-only processing</span>
+            <span class="header-badge">Any camera: laptop, USB, virtual</span>
+            <span class="header-badge">17-point calibration</span>
+            <span class="header-badge header-badge-opensource">Open Source</span>
+          </div>
+        </div>
+        <aside class="header-card" aria-label="Live summary">
+          <div class="header-card-top">
+            <span class="header-card-eyebrow">Live summary</span>
+            <button id="show-help" class="btn btn-small" type="button">Help and licenses</button>
+          </div>
+          <div class="header-card-grid">
+            <div class="header-card-item"><span class="header-card-label">Status</span><strong id="live-status" class="header-card-value">Camera off</strong></div>
+            <div class="header-card-item"><span class="header-card-label">Inference</span><strong id="live-inference" class="header-card-value">—</strong></div>
+            <div class="header-card-item"><span class="header-card-label">Face mode</span><strong id="live-face-mode" class="header-card-value">Landmarker</strong></div>
+            <div class="header-card-item"><span class="header-card-label">Max res</span><strong id="live-res" class="header-card-value">VGA</strong></div>
+            <div class="header-card-item header-card-item-wide"><span class="header-card-label">Click accuracy</span><strong id="live-accuracy" class="header-card-value">—</strong></div>
+          </div>
+          <div class="header-card-note">
+            <span class="header-card-note-dot" aria-hidden="true"></span>
+            <span id="live-hint">Start the camera, then calibrate to begin tracking.</span>
+          </div>
+        </aside>
+      </div>
     </header>
-    <div class="controls">
-      <label for="camera">Camera</label>
-      <select id="camera">
-        <option value="">System default camera</option>
-      </select>
-      <button id="grant-camera" type="button">Grant camera access</button>
-      <button id="refresh-cameras" type="button">Refresh cameras</button>
-    </div>
-    <div class="controls">
-      <label class="processing-label" for="delegate">Processing</label>
-      <select id="delegate">
-        <option value="CPU">CPU (compatible)</option>
-        <option value="GPU">GPU (faster)</option>
-      </select>
-      <button id="start" type="button">Start Camera</button>
-      <button id="calibrate" type="button" disabled>Calibrate</button>
-      <button id="stop" type="button" disabled>Stop Camera</button>
-    </div>
-    <fieldset class="stabilization">
-      <legend>Gaze stabilization</legend>
-      <div class="controls">
-        <label for="stabilization">Strength</label>
-        <select id="stabilization" aria-describedby="stabilization-help">
-          <option value="off">Off (raw gaze)</option>
-          <option value="light">Light</option>
-          <option value="balanced" selected>Balanced</option>
-          <option value="strong">Strong</option>
-        </select>
-        <span class="slider-group">
-          <label for="stability-radius">Radius</label>
-          <input id="stability-radius" type="range" min="0" max="60" step="1" value="18"
-                 aria-label="Stability radius" aria-describedby="stabilization-help">
-          <output id="stability-radius-value" for="stability-radius">18 px</output>
-        </span>
-        <span class="slider-group">
-          <label for="gaze-speed">Speed</label>
-          <input id="gaze-speed" type="range" min="10" max="100" step="5" value="50"
-                 aria-label="Circle speed" aria-describedby="stabilization-help">
-          <output id="gaze-speed-value" for="gaze-speed">50%</output>
-        </span>
-      </div>
-    </fieldset>
-    <fieldset class="stabilization joystick">
-      <legend>Gaze joystick</legend>
-      <div class="controls">
-        <label class="checkbox"><input id="joystick" type="checkbox" checked aria-describedby="joystick-help"> Enabled</label>
-        <span class="slider-group">
-          <label for="joystick-speed">Speed</label>
-          <input id="joystick-speed" type="range" min="50" max="800" step="25" value="300"
-                 aria-label="Joystick maximum speed" aria-describedby="joystick-help">
-          <output id="joystick-speed-value" for="joystick-speed">300 px/s</output>
-        </span>
-        <span class="slider-group">
-          <label for="dead-zone">Dead zone</label>
-          <input id="dead-zone" type="range" min="5" max="40" step="1" value="15"
-                 aria-label="Joystick dead zone" aria-describedby="joystick-help">
-          <output id="dead-zone-value" for="dead-zone">15%</output>
-        </span>
-        <button id="recenter" type="button" disabled>Recenter</button>
-      </div>
-    </fieldset>
-    <section class="tracking-status" aria-label="Tracking status">
-      <p id="camera-status" role="status" aria-live="polite">Select Grant camera access to reveal available webcams.</p>
-      <p id="status" role="status" aria-live="polite">Camera is off. Select Start Camera to grant access.</p>
-      <p id="coordinates">No gaze prediction.</p>
-    </section>
-    <div class="preview-area">
-      <video id="preview" autoplay muted playsinline aria-label="Local webcam preview"></video>
-    </div>
-  </main>
+
+    <main class="demo-layout">
+      <aside class="sidebar">
+        <section class="panel" aria-labelledby="settings-title">
+          <h2 id="settings-title" class="panel-title">Settings</h2>
+          <label class="settings-label processing-label" for="delegate">Processing</label>
+          <select id="delegate" class="settings-select">
+            <option value="CPU">CPU (compatible)</option>
+            <option value="GPU">GPU (faster)</option>
+          </select>
+          <label class="settings-label" for="max-resolution">Max Webcam Resolution</label>
+          <select id="max-resolution" class="settings-select" aria-describedby="max-resolution-hint">
+            <option value="VGA" selected>VGA (640×480)</option>
+            <option value="HD">HD (1280×720)</option>
+            <option value="Full HD">Full HD (1920×1080)</option>
+          </select>
+          <p id="max-resolution-hint" class="settings-hint">Higher resolution = better accuracy but more CPU usage. Applies on the next camera start.</p>
+
+          <fieldset class="stabilization">
+            <legend>Gaze stabilization</legend>
+            <label class="settings-label" for="stabilization">Strength</label>
+            <select id="stabilization" class="settings-select" aria-describedby="stabilization-help">
+              <option value="off">Off (raw gaze)</option>
+              <option value="light">Light</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="strong">Strong</option>
+            </select>
+            <span class="slider-group">
+              <label for="stability-radius">Radius</label>
+              <input id="stability-radius" type="range" min="0" max="60" step="1" value="18"
+                     aria-label="Stability radius" aria-describedby="stabilization-help">
+              <output id="stability-radius-value" for="stability-radius">18 px</output>
+            </span>
+            <span class="slider-group">
+              <label for="gaze-speed">Speed</label>
+              <input id="gaze-speed" type="range" min="10" max="100" step="5" value="50"
+                     aria-label="Circle speed" aria-describedby="stabilization-help">
+              <output id="gaze-speed-value" for="gaze-speed">50%</output>
+            </span>
+          </fieldset>
+
+          <fieldset class="stabilization snap-nav">
+            <legend>Gaze navigation</legend>
+            <label class="checkbox"><input id="snap-nav" type="checkbox" checked aria-describedby="snap-nav-help"> Enabled</label>
+            <span class="slider-group">
+              <label for="nav-distance">Distance</label>
+              <input id="nav-distance" type="range" min="5" max="40" step="1" value="15"
+                     aria-label="How far past the selected control to look before jumping" aria-describedby="snap-nav-help">
+              <output id="nav-distance-value" for="nav-distance">15%</output>
+            </span>
+            <span class="slider-group">
+              <label for="nav-dwell">Hold</label>
+              <input id="nav-dwell" type="range" min="0" max="1500" step="50" value="400"
+                     aria-label="How long to look in a direction before jumping" aria-describedby="snap-nav-help">
+              <output id="nav-dwell-value" for="nav-dwell">400 ms</output>
+            </span>
+            <button id="recenter" class="btn btn-small" type="button" disabled>First control</button>
+            <p id="nav-status" class="hint" role="status" aria-live="polite">Navigation starts after calibration.</p>
+          </fieldset>
+
+          <fieldset class="stabilization click-learning">
+            <legend>Learn from clicks</legend>
+            <label class="checkbox"><input id="click-learning" type="checkbox" checked aria-describedby="click-learning-status"> Enabled</label>
+            <button id="clear-click-learning" class="btn btn-small" type="button" disabled>Clear</button>
+            <p id="click-learning-status" class="hint" aria-live="polite">While tracking, each click you make while looking at the pointer refines the calibration.</p>
+          </fieldset>
+        </section>
+
+        <section class="panel" aria-labelledby="diagnostics-title">
+          <h2 id="diagnostics-title" class="panel-title">Diagnostics</h2>
+          <table class="diagnostics-table">
+            <tbody>
+              <tr><th scope="row">Video Resolution</th><td id="diag-video">—</td></tr>
+              <tr><th scope="row">Webcam FPS</th><td id="diag-fps">—</td></tr>
+              <tr><th scope="row">Screen</th><td id="diag-screen">—</td></tr>
+              <tr><th scope="row">Viewport</th><td id="diag-viewport">—</td></tr>
+              <tr><th scope="row">DPR</th><td id="diag-dpr">—</td></tr>
+              <tr><th scope="row">Tracker State</th><td id="diag-state">uninitialized</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </aside>
+
+      <section class="main-content" aria-label="Eye tracker">
+        <div class="status-bar">
+          <span id="status-dot" class="status-dot" data-state="off" aria-hidden="true"></span>
+          <span id="status-label" class="status-label">Camera off</span>
+        </div>
+
+        <div class="webcam-selector">
+          <label for="camera">Camera</label>
+          <select id="camera">
+            <option value="">System default camera</option>
+          </select>
+          <button id="grant-camera" class="btn btn-small" type="button">Grant camera access</button>
+          <button id="refresh-cameras" class="btn btn-small" type="button">Refresh cameras</button>
+        </div>
+
+        <div id="webcam-container" class="webcam-container">
+          <video id="preview" autoplay muted playsinline aria-label="Local webcam preview"></video>
+          <canvas id="face-overlay" class="face-overlay" aria-hidden="true"></canvas>
+          <div id="webcam-placeholder" class="webcam-placeholder">Camera is off</div>
+        </div>
+
+        <div class="controls">
+          <button id="start" class="btn btn-primary" type="button">Start Camera</button>
+          <button id="calibrate" class="btn btn-primary" type="button" disabled>Calibrate</button>
+          <button id="stop" class="btn btn-danger" type="button" disabled>Stop Camera</button>
+        </div>
+
+        <div class="background-selector" role="group" aria-label="Page background">
+          <span class="background-label">Background:</span>
+          <button id="bg-default" class="bg-btn" type="button" data-bg="default" aria-label="Default background" aria-pressed="true"></button>
+          <button id="bg-white" class="bg-btn" type="button" data-bg="white" aria-label="White background" aria-pressed="false"></button>
+          <button id="bg-gray" class="bg-btn" type="button" data-bg="gray" aria-label="Gray background" aria-pressed="false"></button>
+          <button id="bg-black" class="bg-btn" type="button" data-bg="black" aria-label="Black background" aria-pressed="false"></button>
+          <button id="bg-random" class="bg-btn" type="button" data-bg="random" aria-label="Random background" aria-pressed="false"></button>
+        </div>
+
+        <section class="tracking-status" aria-label="Tracking status">
+          <p id="camera-status" role="status" aria-live="polite">Select Grant camera access to reveal available webcams.</p>
+          <p id="status" role="status" aria-live="polite">Camera is off. Select Start Camera to grant access.</p>
+          <p id="coordinates">No gaze prediction.</p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="footer" aria-label="App attribution">
+      Powered by RealEye Webcam EyeTracker Light Open · Created by RealEye Sp. z o. o. — Poland, EU · Dual-licensed (AGPL-3.0-or-later or commercial)
+    </footer>
+  </div>
+
   <dialog id="help" aria-labelledby="help-title">
     <header>
       <h2 id="help-title">Help and licenses</h2>
-      <button id="close-help" type="button" autofocus>Close</button>
+      <button id="close-help" class="btn btn-small" type="button" autofocus>Close</button>
     </header>
     <div class="help-content">
       <p>Keep your head steady and face the camera. Tracking stays on this device and does not control your dial yet.</p>
       <p>Grant camera access briefly opens the default camera to reveal available webcams, including virtual cameras, then stops it.</p>
       <p>Calibration shows 17 targets. Look at each target until it moves. Press Escape or Stop Camera to cancel.</p>
+      <p>While tracking, click anywhere to measure click accuracy: a line joins the click to the averaged gaze point.</p>
       <p id="stabilization-help">Stabilization filters isolated spikes and holds small fluctuations still.
         Larger radii and Strong mode reduce shaking but add lag and hold-position offset.
         Lower Speed makes the circle glide more slowly toward where you look.
         Applies only to the green gaze indicator, not your mouse or clicks.
         During tracking loss, the circle holds its last known position; it is not a live estimate.</p>
-      <p id="joystick-help">Gaze joystick: after calibration, a blue dot starts at the centre of the panel.
-        Look away from the centre to push it in that direction; looking further away moves it faster.
-        Looking inside the dashed dead zone, or losing tracking, stops it. Recenter returns it to the middle.</p>
+      <p id="snap-nav-help">Enabled controls are mapped through Microsoft UI Automation when this page loads,
+        before calibration and without camera access. Mapping pauses during calibration and refreshes afterward.
+        Gaze navigation: after calibration, a blue ring surrounds the first mapped enabled control on this page,
+        and that control receives keyboard focus.
+        Look past the ring by at least Distance (a share of the panel size) and hold for the Hold time to jump
+        to the closest enabled control in that direction. If there is none, the ring stays put.
+        Losing tracking cancels a pending jump. First control returns the ring to the first control.</p>
       <h3>Licenses and attribution</h3>
       <p>Powered by RealEye Webcam EyeTracker Light Open, copyright 2025-2026 RealEye sp. z o.o.
         This component is dual-licensed; it is not covered by the hub's MIT license.</p>
@@ -112,14 +208,15 @@
       </ul>
     </div>
   </dialog>
+  <canvas id="trail" class="gaze-trail" hidden aria-hidden="true"></canvas>
+  <svg id="click-lines" class="click-lines" aria-hidden="true"></svg>
   <div id="calibration" hidden>
     <p id="calibration-status" role="status" aria-live="polite"></p>
-    <button id="cancel" type="button">Stop Camera</button>
+    <button id="cancel" class="btn btn-danger" type="button">Stop Camera</button>
     <div id="target" aria-hidden="true"></div>
   </div>
   <div id="gaze" hidden aria-hidden="true"></div>
-  <div id="dead-zone-ring" hidden aria-hidden="true"></div>
-  <div id="control" hidden aria-hidden="true"></div>
+  <div id="nav-ring" hidden aria-hidden="true"></div>
   <script type="module" src="tracker.js"></script>
 </body>
 </html>

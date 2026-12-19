@@ -57,19 +57,18 @@ function harness(options = {}) {
       "calibration", "calibration-status", "target", "gaze", "cancel",
       "camera", "refresh-cameras", "camera-status", "grant-camera",
       "stabilization", "stability-radius", "stability-radius-value", "gaze-speed", "gaze-speed-value", "help", "show-help", "close-help",
-      "joystick", "joystick-speed", "joystick-speed-value", "dead-zone", "dead-zone-value",
-      "recenter", "control", "dead-zone-ring"]
+      "snap-nav", "nav-distance", "nav-distance-value", "nav-dwell", "nav-dwell-value",
+      "recenter", "nav-ring", "nav-status"]
       .map(id => [id, new Element()])
   );
   elements.get("calibrate").disabled = true;
   elements.get("stop").disabled = true;
   elements.get("calibration").hidden = true;
   elements.get("gaze").hidden = true;
-  elements.get("control").hidden = true;
-  elements.get("dead-zone-ring").hidden = true;
-  elements.get("joystick").checked = options.joystick ?? true;
-  elements.get("joystick-speed").value = "300";
-  elements.get("dead-zone").value = "15";
+  elements.get("nav-ring").hidden = true;
+  elements.get("snap-nav").checked = options.snapNav ?? true;
+  elements.get("nav-distance").value = "15";
+  elements.get("nav-dwell").value = String(options.navDwell ?? 400);
   elements.get("camera").value = "";
   elements.get("stabilization").value = "balanced";
   elements.get("stability-radius").value = "18";
@@ -178,6 +177,30 @@ test("help opens separately and closes without stopping the camera", async () =>
   app.click("close-help");
   assert.equal(app.elements.get("help").open, false);
   assert.equal(app.stopped(), 0);
+});
+
+function pointerdown(app, x, y, target = {}) {
+  const event = Object.assign(new Event("pointerdown"), { clientX: x, clientY: y, button: 0, isPrimary: true });
+  Object.defineProperty(event, "target", { value: target });
+  app.document.dispatchEvent(event);
+}
+
+test("clicks near the predicted gaze are added to the calibration; far or control clicks are not", async () => {
+  const app = await trackingHarness({ prediction: { x: 300, y: 200 } });
+  assert.equal(app.trackers[0].samples.length, 17);
+  pointerdown(app, 100, 200);
+  await settle();
+  assert.equal(app.trackers[0].samples.length, 17, "no prediction yet, so the click is ignored");
+  app.frame(100);
+  pointerdown(app, 320, 210);
+  await settle();
+  const samples = app.trackers[0].samples;
+  assert.equal(samples.length, 18);
+  assert.deepEqual([samples[17].gazeX, samples[17].gazeY], [320, 210]);
+  pointerdown(app, 790, 640);
+  pointerdown(app, 500, 200, { closest: selector => selector.includes("button") ? {} : null });
+  await settle();
+  assert.equal(app.trackers[0].samples.length, 18, "far clicks and control clicks are ignored");
 });
 
 async function settle() {
@@ -523,7 +546,7 @@ test("camera start uses only local model/WASM paths and sends permission intent"
   app.click("start");
   await settle();
   assert.equal(app.requests(), 1);
-  assert.equal(app.messages[0], "request-camera:1");
+  assert.equal(app.messages.find(message => message.startsWith("request-camera:")), "request-camera:1");
   assert.equal(app.trackers[0].config.modelPath,
     "https://eye-tracking.overjoyed.invalid/models/face_landmarker.task");
   assert.equal(app.trackers[0].config.wasmPath, "https://eye-tracking.overjoyed.invalid/wasm");
@@ -665,80 +688,188 @@ test("canceling calibration while the face is missing does not fit a partial mod
   assert.equal(app.elements.get("calibration").hidden, true);
 });
 
-async function joystickHarness(options) {
+async function navHarness(options) {
   const app = await trackingHarness(options);
   app.elements.get("stabilization").value = "off";
   app.elements.get("stabilization").dispatchEvent(new Event("change"));
   return app;
 }
 
-const controlAt = app => ({
-  x: parseFloat(app.elements.get("control").style.left),
-  y: parseFloat(app.elements.get("control").style.top)
-});
+// Fractions of the 800x650 viewport: A top-left, B right of A, C below A.
+const layout = [
+  { id: "A", x: 0.1, y: 0.1, w: 0.1, h: 0.1 },
+  { id: "B", x: 0.5, y: 0.1, w: 0.1, h: 0.1 },
+  { id: "C", x: 0.1, y: 0.5, w: 0.1, h: 0.1 }
+];
 
-test("the joystick dot starts centred after calibration with a visible dead zone", async () => {
-  const app = await joystickHarness({ prediction: { x: 400, y: 325 } });
-  assert.equal(app.elements.get("control").hidden, false);
-  assert.equal(app.elements.get("dead-zone-ring").hidden, false);
-  assert.equal(app.elements.get("dead-zone-ring").style.width, "120px");
-  assert.equal(app.elements.get("recenter").disabled, false);
-  assert.deepEqual(controlAt(app), { x: 400, y: 325 });
-});
+function sendControls(app, controls = layout) {
+  app.window.chrome.webview.dispatchEvent(new MessageEvent("message", {
+    data: `controls:${JSON.stringify(controls)}`
+  }));
+}
 
-test("gaze inside the dead zone keeps the dot still", async () => {
-  const app = await joystickHarness({ prediction: { x: 430, y: 340 } });
-  for (let t = 100; t <= 1000; t += 100) app.frame(t);
-  assert.deepEqual(controlAt(app), { x: 400, y: 325 });
+const ringAt = app => ({
+  x: parseFloat(app.elements.get("nav-ring").style.left),
+  y: parseFloat(app.elements.get("nav-ring").style.top)
 });
+const focused = app => app.messages.filter(m => m.startsWith("nav-focus:")).map(m => m.slice(10));
 
-test("looking right moves the dot right and looking up moves it up", async () => {
-  const options = { prediction: { x: 750, y: 325 } };
-  const app = await joystickHarness(options);
-  for (let t = 100; t <= 600; t += 100) app.frame(t);
-  const right = controlAt(app);
-  assert.ok(right.x > 400, `x: ${right.x}`);
-  assert.equal(right.y, 325);
-  options.prediction = { x: 400, y: 20 };
-  for (let t = 700; t <= 1200; t += 100) app.frame(t);
-  const up = controlAt(app);
-  assert.ok(up.y < 325, `y: ${up.y}`);
-  assert.ok(Math.abs(up.x - right.x) < 1);
-});
-
-test("the dot stays inside the panel and freezes on tracking loss", async () => {
-  const options = { prediction: { x: 800, y: 650 } };
-  const app = await joystickHarness(options);
-  for (let t = 100; t <= 10000; t += 200) app.frame(t);
-  assert.deepEqual(controlAt(app), { x: 787, y: 637 });
-  options.prediction = { x: 0, y: 0 };
-  app.frame(10100);
-  app.frame(10200);
-  const before = controlAt(app);
-  options.prediction = null;
-  for (let t = 10300; t <= 11000; t += 100) app.frame(t);
-  assert.deepEqual(controlAt(app), before);
-});
-
-test("recenter, disabling, and stopping hide or reset the joystick", async () => {
-  const app = await joystickHarness({ prediction: { x: 750, y: 325 } });
-  for (let t = 100; t <= 600; t += 100) app.frame(t);
-  app.click("recenter");
-  assert.deepEqual(controlAt(app), { x: 400, y: 325 });
-  app.elements.get("joystick").checked = false;
-  app.elements.get("joystick").dispatchEvent(new Event("change"));
-  assert.equal(app.elements.get("control").hidden, true);
+test("controls are mapped on page load without camera access or early focus", async () => {
+  const app = harness();
+  assert.deepEqual(app.messages, ["nav-start"]);
+  sendControls(app);
+  assert.equal(app.requests(), 0);
+  assert.deepEqual(focused(app), []);
+  assert.match(app.elements.get("nav-status").textContent, /3 enabled controls mapped/);
+  assert.equal(app.elements.get("nav-ring").hidden, true);
   assert.equal(app.elements.get("recenter").disabled, true);
-  app.elements.get("joystick").checked = true;
-  app.elements.get("joystick").dispatchEvent(new Event("change"));
-  assert.equal(app.elements.get("control").hidden, false);
-  app.click("stop");
-  assert.equal(app.elements.get("control").hidden, true);
-  assert.equal(app.elements.get("dead-zone-ring").hidden, true);
+  app.click("start");
+  await settle();
+  assert.deepEqual(focused(app), []);
+  app.click("calibrate");
+  assert.equal(app.messages.at(-1), "nav-pause");
+  sendControls(app, [{ id: "overlay", x: 0, y: 0, w: 0.1, h: 0.1 }]);
+  await settle();
+  assert.deepEqual(focused(app), ["A"], "calibration must preserve the pre-calibration map");
+  assert.deepEqual(ringAt(app), { x: 120, y: 97.5 });
+  assert.deepEqual(app.messages.filter(message => message === "nav-start" || message === "nav-pause"),
+    ["nav-start", "nav-pause", "nav-start"]);
+  sendControls(app, layout.filter(control => control.id !== "A"));
+  assert.deepEqual(focused(app), ["A", "B"], "mapping refreshes after calibration");
 });
 
-test("the joystick stays hidden when disabled before calibration", async () => {
-  const app = await joystickHarness({ prediction: { x: 750, y: 325 }, joystick: false });
+test("canceling calibration resumes mapping but leaves navigation inactive", async () => {
+  const app = harness();
+  sendControls(app);
+  app.click("start");
+  await settle();
+  app.click("calibrate");
+  assert.equal(app.messages.at(-1), "nav-pause");
+  app.click("cancel");
+  await settle();
+  assert.equal(app.messages.at(-1), "nav-start");
+  assert.equal(app.elements.get("calibration").hidden, true);
+  assert.equal(app.elements.get("nav-ring").hidden, true);
+  assert.deepEqual(focused(app), []);
+  sendControls(app);
+  assert.deepEqual(focused(app), []);
+  app.window.dispatchEvent(new Event("pagehide"));
+  assert.equal(app.messages.at(-1), "nav-stop");
+});
+
+test("UI Automation discovery failures are visible and a successful map clears the error", () => {
+  const app = harness();
+  app.window.chrome.webview.dispatchEvent(new MessageEvent("message", {
+    data: "nav-status:WebView accessibility document not found. Retrying..."
+  }));
+  assert.match(app.elements.get("nav-status").textContent, /document not found/);
+  sendControls(app);
+  assert.match(app.elements.get("nav-status").textContent, /3 enabled controls mapped/);
+  assert.deepEqual(focused(app), []);
+});
+
+test("navigation starts after calibration and rings the first enabled control", async () => {
+  const app = await navHarness({ prediction: { x: 120, y: 97 } });
+  assert.ok(app.messages.includes("nav-start"));
+  assert.equal(app.elements.get("nav-ring").hidden, true, "no controls known yet");
+  assert.equal(app.elements.get("recenter").disabled, true);
+  sendControls(app);
+  assert.equal(app.elements.get("nav-ring").hidden, false);
+  assert.deepEqual(ringAt(app), { x: 120, y: 97.5 });
+  assert.deepEqual(focused(app), ["A"]);
+  assert.equal(app.elements.get("recenter").disabled, false);
+  assert.match(app.elements.get("nav-status").textContent, /1 of 3/);
+});
+
+test("gaze near the selected control does not jump", async () => {
+  const app = await navHarness({ prediction: { x: 200, y: 150 } });
+  sendControls(app);
+  for (let t = 100; t <= 2000; t += 100) app.frame(t);
+  assert.deepEqual(focused(app), ["A"]);
+});
+
+test("holding a look to the right jumps to the nearest control on the right after the dwell", async () => {
+  const options = { prediction: { x: 750, y: 97 } };
+  const app = await navHarness(options);
+  sendControls(app);
   app.frame(100);
-  assert.equal(app.elements.get("control").hidden, true);
+  app.frame(300);
+  assert.deepEqual(focused(app), ["A"], "dwell not yet reached");
+  app.frame(500);
+  assert.deepEqual(focused(app), ["A", "B"]);
+  assert.deepEqual(ringAt(app), { x: 440, y: 97.5 });
+});
+
+test("looking down jumps down; a held look with nothing in that direction stays put", async () => {
+  const options = { prediction: { x: 120, y: 640 } };
+  const app = await navHarness(options);
+  sendControls(app);
+  app.frame(100);
+  app.frame(500);
+  assert.deepEqual(focused(app), ["A", "C"]);
+  assert.deepEqual(ringAt(app), { x: 120, y: 357.5 });
+  app.frame(600);
+  app.frame(1000);
+  assert.deepEqual(focused(app), ["A", "C"]);
+  assert.match(app.elements.get("nav-status").textContent, /No enabled control down/);
+});
+
+test("tracking loss resets the dwell", async () => {
+  const options = { prediction: { x: 750, y: 97 } };
+  const app = await navHarness(options);
+  sendControls(app);
+  app.frame(100);
+  options.prediction = null;
+  app.frame(300);
+  options.prediction = { x: 750, y: 97 };
+  app.frame(500);
+  assert.deepEqual(focused(app), ["A"]);
+  app.frame(900);
+  assert.deepEqual(focused(app), ["A", "B"]);
+});
+
+test("updated control lists keep the selection, or fall back to the first control", async () => {
+  const app = await navHarness({ prediction: { x: 750, y: 97 } });
+  sendControls(app);
+  app.frame(100);
+  app.frame(500);
+  sendControls(app, layout.map(c => c.id === "B" ? { ...c, y: 0.2 } : c));
+  assert.deepEqual(ringAt(app), { x: 440, y: 162.5 });
+  assert.deepEqual(focused(app), ["A", "B"], "moving a control does not refocus it");
+  sendControls(app, layout.filter(c => c.id !== "B"));
+  assert.deepEqual(focused(app), ["A", "B", "A"]);
+  sendControls(app, []);
+  assert.equal(app.elements.get("nav-ring").hidden, true);
+  assert.match(app.elements.get("nav-status").textContent, /No enabled controls/);
+});
+
+test("first control, disabling, and stopping reset navigation", async () => {
+  const app = await navHarness({ prediction: { x: 750, y: 97 } });
+  sendControls(app);
+  app.frame(100);
+  app.frame(500);
+  app.click("recenter");
+  assert.deepEqual(focused(app), ["A", "B", "A"]);
+  app.elements.get("snap-nav").checked = false;
+  app.elements.get("snap-nav").dispatchEvent(new Event("change"));
+  assert.equal(app.elements.get("nav-ring").hidden, true);
+  assert.equal(app.elements.get("recenter").disabled, true);
+  assert.equal(app.messages.filter(message => message === "nav-stop").length, 0);
+  app.elements.get("snap-nav").checked = true;
+  app.elements.get("snap-nav").dispatchEvent(new Event("change"));
+  assert.deepEqual(focused(app), ["A", "B", "A", "A"], "re-enabling uses the cached map");
+  sendControls(app);
+  assert.equal(app.elements.get("nav-ring").hidden, false);
+  app.click("stop");
+  assert.equal(app.elements.get("nav-ring").hidden, true);
+  assert.equal(app.messages.filter(m => m === "nav-stop").length, 0, "camera stop keeps mapping");
+});
+
+test("navigation stays off when disabled before calibration", async () => {
+  const app = await navHarness({ prediction: { x: 750, y: 97 }, snapNav: false });
+  sendControls(app);
+  app.frame(100);
+  assert.equal(app.elements.get("nav-ring").hidden, true);
+  assert.ok(app.messages.includes("nav-start"), "mapping is independent of navigation");
+  assert.deepEqual(focused(app), []);
 });

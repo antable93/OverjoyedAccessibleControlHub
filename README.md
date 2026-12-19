@@ -65,16 +65,28 @@ position offset; reduce the radius if selecting nearby positions feels sticky.
 Filtering reduces visible jitter, not calibration error. It affects only the
 indicator and displayed coordinates, not OS mouse movement or click behavior.
 
-### Gaze joystick
+### Gaze control navigation
 
-After calibration, a blue dot appears in the middle of the panel. The stabilized
-gaze steers it like a joystick: looking away from the centre moves the dot in that
-direction, and looking further out moves it faster, up to the Speed setting
-(50–800 px/s). Gaze inside the dashed Dead zone ellipse (5–40% of the panel)
-leaves the dot still, and so does tracking loss. The dot stays inside the panel.
-Recenter returns it to the middle; Enabled hides or shows it. It is a visual demo
-only and does not move the OS mouse.
-This is not SteadyMouse's implementation or a medically validated tremor treatment.
+On Windows, native Microsoft UI Automation (UIA3, via `Interop.UIAutomationClient`)
+maps enabled, visible, keyboard-focusable
+controls inside the WebView as soon as the page loads, without camera access.
+Mapping refreshes every 750 ms independently of the navigation toggle or camera.
+Calibration does not wait for a map: scanning pauses while the calibration overlay
+is open, preserves the existing map, and resumes with a fresh update when calibration
+finishes or is canceled.
+
+After calibration, a blue ring centers on the first mapped enabled control and gives
+it keyboard focus. Look past its bounds by the Distance setting (a percentage of the
+panel size), then hold that direction for the Hold time to jump to the closest enabled
+control in that direction, favoring controls on the same row or column. If there is
+no target, the ring stays put. Tracking loss resets a pending jump. First control
+returns to the first mapped control; Enabled hides or shows navigation. Disabling
+navigation or stopping the camera hides the ring but keeps mapping active until the
+page closes. This does not move the OS mouse or automatically click controls.
+The navigation status shows the mapped-control count before calibration and reports
+document-discovery or scanning failures. The legacy managed UIA2 client is not used:
+it does not expose this WinUI WebView2's Chromium document. No Chromium accessibility
+flags or system-wide environment changes are required.
 
 ### Building the local frontend
 

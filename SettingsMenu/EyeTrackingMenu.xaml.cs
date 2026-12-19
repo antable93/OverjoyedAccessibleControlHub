@@ -15,6 +15,8 @@ public partial class EyeTrackingMenu : ContentView
     private CoreWebView2? _core;
     private bool _initializing;
     private bool _cameraRequestPending;
+    private const string PageTitle = "RealEye — Webcam EyeTracker Light";
+    private UiaWebViewNavigator? _navigator;
 #endif
 
     public EyeTrackingMenu()
@@ -52,6 +54,7 @@ public partial class EyeTrackingMenu : ContentView
 #if WINDOWS
         _active = false;
         _cameraRequestPending = false;
+        _navigator?.Stop();
         // Navigating away destroys the document, including pending camera requests.
         try
         {
@@ -120,6 +123,7 @@ public partial class EyeTrackingMenu : ContentView
         _core.ProcessFailed -= OnProcessFailed;
         _core = null;
         _cameraRequestPending = false;
+        _navigator?.Stop();
     }
 
     private static bool IsTrusted(string uri) =>
@@ -138,7 +142,45 @@ public partial class EyeTrackingMenu : ContentView
             _core?.PostWebMessageAsString($"camera-authorized:{session}");
         }
         else if (message == "camera-stopped") _cameraRequestPending = false;
+        else if (message == "nav-start") StartNavigator();
+        else if (message == "nav-pause") _navigator?.Pause();
+        else if (message == "nav-stop") _navigator?.Stop();
+        else if (message.StartsWith("nav-focus:", StringComparison.Ordinal))
+            _navigator?.Focus(message["nav-focus:".Length..]);
     }
+
+    private void StartNavigator()
+    {
+        if (_navigator == null)
+        {
+            if (Window?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window window)
+            {
+                PostNavigationStatus("UI Automation cannot start: the app window is not ready.");
+                return;
+            }
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+            _navigator = new UiaWebViewNavigator(hwnd, Host, PageTitle, PostControls, PostNavigationStatus);
+        }
+        _navigator.Start();
+    }
+
+    // Called from the UIA scan thread; WebView2 must be used on the UI thread.
+    private void PostControls(string json) => PostNavigationMessage($"controls:{json}", requiresRunning: true);
+
+    private void PostNavigationStatus(string message) => PostNavigationMessage($"nav-status:{message}");
+
+    private void PostNavigationMessage(string message, bool requiresRunning = false) => MainThread.BeginInvokeOnMainThread(() =>
+    {
+        if (!_active || (requiresRunning && _navigator?.IsRunning != true)) return;
+        try
+        {
+            _core?.PostWebMessageAsString(message);
+        }
+        catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            Trace.TraceWarning($"Unable to send navigation data to the eye tracker: {error.Message}");
+        }
+    });
 
     private void OnPermissionRequested(object? sender, CoreWebView2PermissionRequestedEventArgs e)
     {
